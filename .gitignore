@@ -1,0 +1,12 @@
+# Built binary
+/gitlab-todo-watch
+
+# Go
+*.test
+coverage.out
+/dist/
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
