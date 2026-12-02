@@ -7,6 +7,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/b7r-dev/gitlab-todo-watch/internal/gitlab"
 )
@@ -149,6 +150,67 @@ func TestConfirmAndRemove(t *testing.T) {
 		}
 	}
 	if !strings.Contains(m.notice, "Marked done") {
+		t.Errorf("notice = %q", m.notice)
+	}
+}
+
+func TestEnterOpensDetailModal(t *testing.T) {
+	m := loadedModel(t, 100, 30)
+
+	m = updateModel(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	if !m.modalOpen {
+		t.Fatal("enter did not open the detail modal")
+	}
+	view := m.View()
+	plainView := ansi.Strip(view)
+	for _, want := range []string{"Fix the bug", "A description", "group/project!7", "esc close"} {
+		if !strings.Contains(plainView, want) {
+			t.Errorf("modal missing %q:\n%s", want, view)
+		}
+	}
+	if got, want := len(strings.Split(view, "\n")), 30; got != want {
+		t.Errorf("modal view has %d lines, want %d", got, want)
+	}
+
+	m = updateModel(t, m, tea.KeyMsg{Type: tea.KeyEsc})
+	if m.modalOpen {
+		t.Fatal("esc did not close the detail modal")
+	}
+}
+
+func TestModalScrolls(t *testing.T) {
+	todos := sampleTodos()
+	todos[0].Target.Description = strings.Repeat("This is a long description line.\n\n", 40)
+
+	m := New(testClient(t), 0)
+	m = updateModel(t, m, tea.WindowSizeMsg{Width: 80, Height: 20})
+	m = updateModel(t, m, listMsg{todos: todos, at: time.Now()})
+	m = updateModel(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+
+	if maxScroll := m.modalMaxScroll(); maxScroll == 0 {
+		t.Fatal("long modal content has no scroll range")
+	}
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "esc close") {
+		t.Fatalf("modal footer is not visible with long content:\n%s", view)
+	}
+	m = updateModel(t, m, runeKey("G"))
+	if m.modalScroll != m.modalMaxScroll() {
+		t.Errorf("modalScroll = %d, want %d", m.modalScroll, m.modalMaxScroll())
+	}
+	m = updateModel(t, m, runeKey("g"))
+	if m.modalScroll != 0 {
+		t.Errorf("modalScroll = %d after g, want 0", m.modalScroll)
+	}
+}
+
+func TestModalBrowserKey(t *testing.T) {
+	m := loadedModel(t, 100, 30)
+	m = updateModel(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	m = updateModel(t, m, runeKey("o"))
+	if m.modalOpen {
+		t.Error("o should close the modal before opening the browser")
+	}
+	if !strings.Contains(m.notice, "Opening https://") {
 		t.Errorf("notice = %q", m.notice)
 	}
 }

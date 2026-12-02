@@ -21,7 +21,7 @@ from glab's config file if one exists; otherwise it asks for a host and token.
  https://gitlab.com/acme/widgets/-/merge_requests/12
  › The widgets are misaligned on narrow screens.
  todo #101 · opened · created 2026-12-01 10:00
- ↵ open · d done · r refresh · / filter · ? help · q quit                       1/3
+ ↵ details · o browser · d done · r refresh · / filter · ? help · q quit        1/3
 ```
 
 ## Requirements
@@ -115,14 +115,15 @@ gitlab-todo-watch --plain
 
 | Key | Action |
 | --- | --- |
-| `j` / `k`, `↑` / `↓` | move selection |
+| `j` / `k`, `↑` / `↓` | move selection / scroll the details modal |
 | `g` / `G`, `home` / `end` | jump to top / bottom |
 | `pgup` / `pgdn`, `ctrl+u` / `ctrl+d` | move a page |
-| `enter` / `o` | open the selected item in your browser |
+| `enter` | open the details modal |
+| `o` | open the selected item in your browser |
 | `d` | mark the selected item as done (asks first) |
 | `r` | refresh now |
 | `/` | filter the list |
-| `esc` | clear the filter |
+| `esc` | close the details modal / clear the filter |
 | `?` | help |
 | `q` / `ctrl+c` | quit |
 
@@ -132,6 +133,7 @@ gitlab-todo-watch --plain
 - Fetches `GET /api/v4/todos` with `state`, `action`, and `type` filters.
 - Reads `X-Total-Pages` and fetches the remaining pages concurrently.
 - Marks selected items done with `POST /api/v4/todos/:id/mark_as_done`.
+- Opens the selected item in a scrollable Markdown-rendered details modal.
 - Keeps the rendered list and cursor in place while refreshing.
 
 The token is sent only to the configured GitLab host in an `Authorization:

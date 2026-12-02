@@ -61,6 +61,12 @@ type Model struct {
 	confirming bool
 	help       bool
 	spinner    int
+
+	modalOpen   bool
+	modalScroll int
+	modalTodoID int64
+	modalWidth  int
+	modalLines  []string
 }
 
 // New creates the initial model. The first render shows a loading state,
@@ -140,6 +146,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width = msg.Width
 		m.height = msg.Height
 		m.clampOffset()
+		if m.modalOpen {
+			m.buildModal()
+		}
 
 	case spinnerTickMsg:
 		if m.loading {
@@ -184,11 +193,21 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.listErr = nil
 		m.todos = msg.todos
 		m.applyFilter(true)
+		if m.modalOpen {
+			if todo, ok := m.selected(); !ok || todo.ID != m.modalTodoID {
+				m.modalOpen = false
+			} else {
+				m.buildModal()
+			}
+		}
 
 	case doneMsg:
 		if msg.err != nil {
 			m.notice = "Could not mark done: " + firstLine(msg.err.Error())
 			return m, nil
+		}
+		if m.modalOpen && m.modalTodoID == msg.id {
+			m.modalOpen = false
 		}
 		m.removeTodo(msg.id)
 		m.notice = "Marked done · " + truncatePlain(msg.title, 48)
@@ -249,6 +268,10 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
+	if m.modalOpen {
+		return m.handleModalKey(msg)
+	}
+
 	if m.filterMode {
 		return m.handleFilterKey(msg), nil
 	}
@@ -280,7 +303,9 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.confirming = true
 			}
 		}
-	case "enter", "o":
+	case "enter":
+		m.openModal()
+	case "o":
 		if t, ok := m.selected(); ok {
 			if url := todoURL(t); url != "" {
 				m.notice = "Opening " + url

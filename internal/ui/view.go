@@ -23,13 +23,37 @@ func (m Model) View() string {
 	if m.width <= 0 || m.height <= 0 {
 		return "Loading to-do list…"
 	}
-	if m.fatal != nil {
-		return m.errorView()
+
+	var view string
+	switch {
+	case m.fatal != nil:
+		view = m.errorView()
+	case m.modalOpen:
+		view = m.modalView()
+	case m.help:
+		view = m.helpView()
+	default:
+		view = m.mainView()
 	}
-	if m.help {
-		return m.helpView()
+	return fitScreen(view, m.width, m.height)
+}
+
+// fitScreen keeps Bubble Tea from scrolling when a centered box ends up one
+// line taller than the terminal.
+func fitScreen(view string, width, height int) string {
+	lines := strings.Split(strings.TrimSuffix(view, "\n"), "\n")
+	if len(lines) > height {
+		lines = lines[:height]
 	}
-	return m.mainView()
+	for len(lines) < height {
+		lines = append(lines, "")
+	}
+	for i, line := range lines {
+		if lipgloss.Width(line) > width {
+			lines[i] = ansi.Truncate(line, width, "…")
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (m Model) mainView() string {
@@ -324,11 +348,11 @@ func (m Model) hints() string {
 	}
 	switch {
 	case m.width >= 100:
-		return "↵ open · d done · r refresh · / filter · ? help · q quit"
+		return "↵ details · o browser · d done · r refresh · / filter · ? help · q quit"
 	case m.width >= 62:
-		return "↵ open · d done · r refresh · / filter · ? help"
+		return "↵ details · d done · r refresh · / filter · ? help"
 	case m.width >= 38:
-		return "d done · r refresh · ? help · q quit"
+		return "↵ details · d done · r refresh · ? help"
 	default:
 		return "? help · q quit"
 	}
@@ -377,14 +401,15 @@ func (m Model) errorView() string {
 
 func (m Model) helpView() string {
 	rows := [][2]string{
-		{"j / k, ↑ / ↓", "move selection"},
+		{"j / k, ↑ / ↓", "move selection / scroll details"},
 		{"g / G, home / end", "jump to top / bottom"},
 		{"pgup / pgdn", "move a page"},
-		{"enter / o", "open in browser"},
+		{"enter", "open details modal"},
+		{"o", "open in browser"},
 		{"d", "mark selected as done"},
 		{"r", "refresh now"},
 		{"/", "filter the list"},
-		{"esc", "clear the filter"},
+		{"esc", "close details / clear filter"},
 		{"?", "toggle this help"},
 		{"q", "quit"},
 	}
