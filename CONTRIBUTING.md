@@ -25,5 +25,5 @@ Format code with `gofmt -w .` before opening a pull request.
 
 ## Releases
 
-Releases are maintained by B7R LLC and are created from signed-off, passing
-tags. See the "Releases" section of the README.
+Releases are maintained by B7R LLC and are created from passing,
+immutable tags. See the "Releases" section of the README.
