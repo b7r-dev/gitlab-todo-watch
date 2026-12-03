@@ -1,0 +1,45 @@
+# Changelog
+
+All notable changes to this project are documented here.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.1] - 2026-12-03
+
+### Added
+
+- Scrollable details modal for the selected to-do, opened with `enter`.
+- Markdown rendering for descriptions and notes, with metadata, reference,
+  URL, author, state, and timestamps.
+- Modal scrolling with `j`/`k`, arrow keys, page keys, and `g`/`G`, plus a
+  scroll-position indicator.
+- `o` opens the selected item in a browser from the modal.
+
+### Changed
+
+- `enter` now opens the details modal instead of opening a browser. Browser
+  opening is still available with `o`.
+- Updated help text and status hints for the new details behaviour.
+- Added Glamour for terminal Markdown rendering.
+
+## [0.1.0] - 2026-12-02
+
+### Added
+
+- Initial release.
+- Direct GitLab REST API client; the `glab` binary is optional at runtime.
+- First-run setup that can import credentials from glab's config or accept a
+  GitLab host and token interactively.
+- Private config storage at `~/.config/gitlab-todo-watch/config.json` with
+  owner-only permissions.
+- TUI with filtering, refresh, mark-as-done, and browser opening.
+- Concurrent pagination for large to-do lists.
+- Plain-text output when stdout is not a terminal.
+- Cross-platform release builds for Linux, macOS, and Windows.
+
+[Unreleased]: https://github.com/b7r-dev/gitlab-todo-watch/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/b7r-dev/gitlab-todo-watch/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/b7r-dev/gitlab-todo-watch/releases/tag/v0.1.0

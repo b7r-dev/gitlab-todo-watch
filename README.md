@@ -142,6 +142,8 @@ permissions and is never logged.
 
 ## Releases
 
+See [CHANGELOG.md](CHANGELOG.md) for release history.
+
 Releases are tag-driven. Pushing a semantic-version tag runs the release
 workflow, which tests the tagged commit and runs GoReleaser.
 
