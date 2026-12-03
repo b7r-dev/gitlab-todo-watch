@@ -56,9 +56,15 @@ go build -o gitlab-todo-watch .
 
 On first run, the watcher looks for credentials in glab's YAML config
 (`$GLAB_CONFIG_DIR/config.yml`, `$XDG_CONFIG_HOME/glab-cli/config.yml`, or
-`~/.config/glab-cli/config.yml`). If it finds one, it offers to use it. If not,
-it prompts for a GitLab host and a token (input is hidden). Either way, it
-verifies the token against `GET /api/v4/user` before saving.
+`~/.config/glab-cli/config.yml`). If it finds a personal access token, it
+offers to use it. If not, it prompts for a GitLab host and a token (input is
+hidden). Either way, it verifies the token against `GET /api/v4/user` before
+saving.
+
+If glab is signed in with OAuth, the watcher does not reuse that session.
+glab rotates OAuth tokens, so consuming its refresh token here could break
+glab's login. The watcher explains this and asks for a personal access token
+with the `read_api` scope instead.
 
 Configuration is stored at:
 

@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/term"
 	"gopkg.in/yaml.v3"
@@ -22,12 +23,18 @@ import (
 	"github.com/b7r-dev/gitlab-todo-watch/internal/gitlab"
 )
 
-// Candidate is a token found in a glab configuration file.
+// Candidate is a credential found in a glab configuration file.
+//
+// OAuth candidates deliberately carry no Token: the watcher never reuses or
+// rotates glab's OAuth session. Setup uses them only to identify the host and
+// explain why a personal access token is needed.
 type Candidate struct {
-	Host     string
-	Token    string
-	Username string
-	Source   string
+	Host      string
+	Token     string
+	Username  string
+	Source    string
+	OAuth     bool
+	ExpiresAt time.Time
 }
 
 // Options controls the interactive setup flow.
@@ -59,9 +66,21 @@ func Run(ctx context.Context, opts Options) (config.Config, error) {
 		fmt.Fprintln(opts.Out, "note:", note)
 	}
 
+	var (
+		patCandidates   []Candidate
+		oauthCandidates []Candidate
+	)
+	for _, candidate := range candidates {
+		if candidate.OAuth {
+			oauthCandidates = append(oauthCandidates, candidate)
+		} else {
+			patCandidates = append(patCandidates, candidate)
+		}
+	}
+
 	var chosen *Candidate
-	if len(candidates) > 0 {
-		chosen = p.chooseCandidate(candidates)
+	if len(patCandidates) > 0 {
+		chosen = p.chooseCandidate(patCandidates)
 	}
 
 	if chosen != nil {
@@ -96,6 +115,11 @@ func Run(ctx context.Context, opts Options) (config.Config, error) {
 		}
 	}
 
+	if len(patCandidates) == 0 && len(oauthCandidates) > 0 {
+		printOAuthPATExplanation(opts.Out, oauthCandidates[0])
+		return p.manualForOAuth(ctx, oauthCandidates[0].Host)
+	}
+
 	defaultHost := opts.DefaultHost
 	if chosen != nil {
 		defaultHost = chosen.Host
@@ -103,28 +127,66 @@ func Run(ctx context.Context, opts Options) (config.Config, error) {
 	return p.manual(ctx, defaultHost)
 }
 
+func printOAuthPATExplanation(out io.Writer, candidate Candidate) {
+	host := strings.TrimRight(candidate.Host, "/")
+	if !candidate.ExpiresAt.IsZero() && candidate.ExpiresAt.Before(time.Now()) {
+		fmt.Fprintf(out, "glab's OAuth session for %s expired at %s.\n",
+			host, candidate.ExpiresAt.Local().Format("2006-01-02 15:04"))
+	} else {
+		fmt.Fprintf(out, "glab is signed in to %s with OAuth.\n", host)
+	}
+	fmt.Fprintln(out, "This watcher won't reuse that session: glab rotates OAuth tokens, and using")
+	fmt.Fprintln(out, "its refresh token here could break glab's login.")
+	fmt.Fprintln(out)
+	fmt.Fprintln(out, "Create a personal access token instead:")
+	fmt.Fprintf(out, "  %s/-/user_settings/personal_access_tokens\n", host)
+	fmt.Fprintln(out, "Scopes: `read_api` (add `api` if you want to mark to-dos done).")
+	fmt.Fprintln(out)
+}
+
 func (p prompter) manual(ctx context.Context, defaultHost string) (config.Config, error) {
 	fmt.Fprintln(p.out, "Enter a GitLab host and a personal access token.")
 	fmt.Fprintln(p.out, "The token needs the `read_api` scope (plus `api` if you mark items done).")
 	fmt.Fprintln(p.out)
 
-	host := ""
+	host, err := p.askHost(defaultHost)
+	if err != nil {
+		return config.Config{}, err
+	}
+
+	fmt.Fprintf(p.out, "Create a token at %s/-/user_settings/personal_access_tokens\n\n", strings.TrimRight(host, "/"))
+	return p.manualToken(ctx, host)
+}
+
+// manualForOAuth asks only for a token. The OAuth host and the reason for
+// rejecting its session were already explained by printOAuthPATExplanation.
+func (p prompter) manualForOAuth(ctx context.Context, host string) (config.Config, error) {
+	normalized, err := config.NormalizeHost(host)
+	if err != nil {
+		return config.Config{}, err
+	}
+	fmt.Fprintf(p.out, "Paste a personal access token for %s.\n", normalized)
+	fmt.Fprintln(p.out, "It is used only by this watcher; glab's session stays untouched.")
+	fmt.Fprintln(p.out)
+	return p.manualToken(ctx, normalized)
+}
+
+func (p prompter) askHost(defaultHost string) (string, error) {
 	for {
 		raw, err := p.line("GitLab host", defaultHost)
 		if err != nil {
-			return config.Config{}, err
+			return "", err
 		}
 		normalized, err := config.NormalizeHost(raw)
 		if err != nil {
 			fmt.Fprintln(p.out, err)
 			continue
 		}
-		host = normalized
-		break
+		return normalized, nil
 	}
+}
 
-	fmt.Fprintf(p.out, "Create a token at %s/-/user_settings/personal_access_tokens\n\n", strings.TrimRight(host, "/"))
-
+func (p prompter) manualToken(ctx context.Context, host string) (config.Config, error) {
 	for attempt := 1; attempt <= 3; attempt++ {
 		token, err := p.secret("Access token (input hidden)")
 		if err != nil {
@@ -195,8 +257,12 @@ func verify(ctx context.Context, host, token string) (string, error) {
 	return user.Username, nil
 }
 
-// DiscoverGlab reads glab's YAML config files and returns any tokens it can
+// DiscoverGlab reads glab's YAML config files and returns credentials it can
 // find. It deliberately does not invoke the glab binary.
+//
+// glab can leave a value on a null-tagged YAML node (`token: !!null <value>`)
+// after updating a previously blank entry. Typed YAML decoding drops that
+// value, so the config is walked as raw yaml.Node values instead.
 func DiscoverGlab() ([]Candidate, []string) {
 	var (
 		candidates []Candidate
@@ -210,21 +276,42 @@ func DiscoverGlab() ([]Candidate, []string) {
 			continue
 		}
 
-		var file glabFile
-		if err := yaml.Unmarshal(data, &file); err != nil {
+		file, err := parseGlabConfig(data)
+		if err != nil {
 			notes = append(notes, fmt.Sprintf("could not parse %s: %v", path, err))
 			continue
 		}
 
 		add := func(name string, host glabHost) {
-			token := strings.TrimSpace(host.Token)
-			if token == "" {
-				return
-			}
-			rawHost := glabHostURL(name, host)
-			normalized, err := config.NormalizeHost(rawHost)
+			normalized, err := config.NormalizeHost(glabHostURL(name, host))
 			if err != nil {
 				notes = append(notes, fmt.Sprintf("ignoring %s in %s: %v", name, path, err))
+				return
+			}
+
+			if host.OAuth {
+				// Keep the host so setup can explain why it is asking for a
+				// PAT, but never retain glab's OAuth access token.
+				key := normalized + "\x00oauth"
+				if seen[key] {
+					return
+				}
+				seen[key] = true
+				candidates = append(candidates, Candidate{
+					Host:      normalized,
+					Username:  strings.TrimSpace(host.User),
+					Source:    path,
+					OAuth:     true,
+					ExpiresAt: host.ExpiresAt,
+				})
+				return
+			}
+
+			token := strings.TrimSpace(host.Token)
+			if token == "" {
+				notes = append(notes, fmt.Sprintf(
+					"glab has a host entry for %s in %s but no token in the file (it may be in the OS keyring)",
+					normalized, path))
 				return
 			}
 			key := normalized + "\x00" + token
@@ -244,12 +331,17 @@ func DiscoverGlab() ([]Candidate, []string) {
 			add(name, host)
 		}
 		// Older glab configs may have a single top-level token.
-		if len(file.Hosts) == 0 && file.Token != "" {
+		if len(file.Hosts) == 0 && (file.Token != "" || file.OAuth) {
 			name := file.Host
 			if name == "" {
 				name = "gitlab.com"
 			}
-			add(name, glabHost{Token: file.Token, User: file.User})
+			add(name, glabHost{
+				Token:     file.Token,
+				User:      file.User,
+				OAuth:     file.OAuth,
+				ExpiresAt: file.ExpiresAt,
+			})
 		}
 	}
 
@@ -267,6 +359,127 @@ func DiscoverGlab() ([]Candidate, []string) {
 		return candidates[i].Host < candidates[j].Host
 	})
 	return candidates, notes
+}
+
+func parseGlabConfig(data []byte) (glabFile, error) {
+	file := glabFile{Hosts: map[string]glabHost{}}
+
+	var root yaml.Node
+	if err := yaml.Unmarshal(data, &root); err != nil {
+		return file, err
+	}
+	node := derefNode(&root)
+	if node == nil {
+		return file, nil
+	}
+	if node.Kind == yaml.DocumentNode {
+		if len(node.Content) == 0 {
+			return file, nil
+		}
+		node = derefNode(node.Content[0])
+	}
+	if node == nil || node.Kind != yaml.MappingNode {
+		return file, errors.New("expected a YAML mapping")
+	}
+
+	forEachMap(node, func(key string, value *yaml.Node) {
+		switch key {
+		case "host":
+			file.Host = nodeText(value)
+		case "token":
+			file.Token = tokenText(value)
+		case "user":
+			file.User = nodeText(value)
+		case "is_oauth2":
+			file.OAuth = boolText(value)
+		case "oauth2_expiry_date":
+			file.ExpiresAt = timeText(value)
+		case "hosts":
+			forEachMap(value, func(name string, hostNode *yaml.Node) {
+				host := glabHost{}
+				forEachMap(hostNode, func(hostKey string, hostValue *yaml.Node) {
+					switch hostKey {
+					case "token":
+						host.Token = tokenText(hostValue)
+					case "api_host":
+						host.APIHost = nodeText(hostValue)
+					case "api_protocol":
+						host.APIProtocol = nodeText(hostValue)
+					case "user":
+						host.User = nodeText(hostValue)
+					case "is_oauth2":
+						host.OAuth = boolText(hostValue)
+					case "oauth2_expiry_date":
+						host.ExpiresAt = timeText(hostValue)
+					}
+				})
+				file.Hosts[name] = host
+			})
+		}
+	})
+	return file, nil
+}
+
+func forEachMap(node *yaml.Node, fn func(string, *yaml.Node)) {
+	node = derefNode(node)
+	if node == nil || node.Kind != yaml.MappingNode {
+		return
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		fn(node.Content[i].Value, derefNode(node.Content[i+1]))
+	}
+}
+
+func derefNode(node *yaml.Node) *yaml.Node {
+	for node != nil && node.Kind == yaml.AliasNode {
+		node = node.Alias
+	}
+	return node
+}
+
+// nodeText returns a scalar value. Explicitly null values are empty.
+func nodeText(node *yaml.Node) string {
+	node = derefNode(node)
+	if node == nil || node.Kind != yaml.ScalarNode {
+		return ""
+	}
+	value := strings.TrimSpace(node.Value)
+	if isNullText(value) {
+		return ""
+	}
+	return value
+}
+
+// tokenText is nodeText except it deliberately recovers a value even when the
+// node is tagged !!null. glab's config writer can leave a real token there.
+func tokenText(node *yaml.Node) string {
+	return nodeText(node)
+}
+
+func boolText(node *yaml.Node) bool {
+	value := strings.TrimSpace(nodeText(node))
+	parsed, err := strconv.ParseBool(value)
+	return err == nil && parsed
+}
+
+func timeText(node *yaml.Node) time.Time {
+	value := nodeText(node)
+	if value == "" {
+		return time.Time{}
+	}
+	parsed, err := time.Parse(time.RFC3339, value)
+	if err != nil {
+		return time.Time{}
+	}
+	return parsed
+}
+
+func isNullText(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "", "null", "~":
+		return true
+	}
+	return false
 }
 
 func glabConfigPaths() []string {
@@ -312,17 +525,21 @@ func glabHostURL(name string, host glabHost) string {
 }
 
 type glabFile struct {
-	Host  string              `yaml:"host"`
-	Token string              `yaml:"token"`
-	User  string              `yaml:"user"`
-	Hosts map[string]glabHost `yaml:"hosts"`
+	Host      string
+	Token     string
+	User      string
+	OAuth     bool
+	ExpiresAt time.Time
+	Hosts     map[string]glabHost
 }
 
 type glabHost struct {
-	Token       string `yaml:"token"`
-	APIHost     string `yaml:"api_host"`
-	APIProtocol string `yaml:"api_protocol"`
-	User        string `yaml:"user"`
+	Token       string
+	APIHost     string
+	APIProtocol string
+	User        string
+	OAuth       bool
+	ExpiresAt   time.Time
 }
 
 type prompter struct {

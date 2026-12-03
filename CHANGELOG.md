@@ -7,6 +7,18 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-03
+
+### Fixed
+
+- Import glab configs where glab leaves a token on a null-tagged YAML node
+  (`token: !!null <value>`), which typed YAML decoding discarded.
+- Detect glab OAuth-only configs and request a personal access token with a
+  clear explanation instead of silently skipping the host or reusing glab's
+  rotating OAuth session.
+- Report glab hosts whose token is missing from the config, such as when the
+  token lives only in the OS keyring.
+
 ## [0.1.1] - 2026-12-03
 
 ### Added
@@ -40,6 +52,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Plain-text output when stdout is not a terminal.
 - Cross-platform release builds for Linux, macOS, and Windows.
 
-[Unreleased]: https://github.com/b7r-dev/gitlab-todo-watch/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/b7r-dev/gitlab-todo-watch/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/b7r-dev/gitlab-todo-watch/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/b7r-dev/gitlab-todo-watch/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/b7r-dev/gitlab-todo-watch/releases/tag/v0.1.0
