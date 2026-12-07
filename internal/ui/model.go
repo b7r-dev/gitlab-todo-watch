@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -58,6 +59,7 @@ type Model struct {
 
 	filter     string
 	filterMode bool
+	grouped    bool
 	confirming bool
 	help       bool
 	spinner    int
@@ -283,6 +285,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.help = true
 	case "/":
 		m.filterMode = true
+	case "p":
+		m.toggleGrouping()
 	case "esc":
 		if m.filter != "" {
 			m.filter = ""
@@ -318,9 +322,9 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "k", "up":
 		m.move(-1)
 	case "pgdown", "ctrl+d":
-		m.move(max(1, m.listHeight()))
+		m.page(1)
 	case "pgup", "ctrl+u":
-		m.move(-max(1, m.listHeight()))
+		m.page(-1)
 	case "g", "home":
 		m.cursor = 0
 		m.clampOffset()
@@ -380,6 +384,37 @@ func (m *Model) move(delta int) {
 	m.clampOffset()
 }
 
+// page moves the selection by roughly one viewport of rendered lines,
+// accounting for titles that wrap.
+func (m *Model) page(direction int) {
+	if len(m.visible) == 0 || direction == 0 {
+		return
+	}
+	rows := m.listRows()
+	cur := cursorRowIndex(rows, m.cursor)
+	target := cur
+	used := 0
+	for step := 1; ; step++ {
+		i := cur + direction*step
+		if i < 0 || i >= len(rows) {
+			break
+		}
+		used += m.rowHeight(rows[i])
+		if used > m.listHeight() {
+			break
+		}
+		target = i
+	}
+	// Land on a to-do, never on a group header.
+	for target != cur && rows[target].header != "" {
+		target -= direction
+	}
+	if target != cur && rows[target].index >= 0 {
+		m.cursor = rows[target].index
+	}
+	m.clampOffset()
+}
+
 func (m *Model) clampOffset() {
 	h := m.listHeight()
 	if len(m.visible) == 0 {
@@ -388,17 +423,134 @@ func (m *Model) clampOffset() {
 		return
 	}
 	m.cursor = min(max(m.cursor, 0), len(m.visible)-1)
-	if m.cursor < m.offset {
-		m.offset = m.cursor
+
+	rows := m.listRows()
+	cursorRow := cursorRowIndex(rows, m.cursor)
+	if cursorRow < m.offset {
+		m.offset = cursorRow
+		// Keep the group header directly above the selected row when the
+		// selected row still fits below it.
+		if cursorRow > 0 && rows[cursorRow-1].header != "" &&
+			m.rowHeight(rows[cursorRow])+1 <= h {
+			m.offset = cursorRow - 1
+		}
 	}
-	if m.cursor >= m.offset+h {
-		m.offset = m.cursor - h + 1
+	if m.offset >= len(rows) {
+		m.offset = max(len(rows)-1, 0)
 	}
-	if maxOffset := len(m.visible) - h; m.offset > maxOffset {
-		m.offset = max(maxOffset, 0)
+	used := 0
+	for i := m.offset; i <= cursorRow; i++ {
+		used += m.rowHeight(rows[i])
+	}
+	// Scroll down just far enough for the selected row to fit on screen.
+	// A row taller than the viewport can only be shown from the top.
+	for used > h && m.offset < cursorRow {
+		used -= m.rowHeight(rows[m.offset])
+		m.offset++
 	}
 	if m.offset < 0 {
 		m.offset = 0
+	}
+}
+
+// listRow is one logical row in the list: either a project header or a to-do
+// row. A to-do row may occupy several terminal lines when its title wraps.
+// Headers are not selectable, so index is -1 on header rows.
+type listRow struct {
+	header string
+	count  int
+	todo   gitlab.Todo
+	index  int // index into visible, -1 for headers
+}
+
+// listRows expands the filtered list into logical rows. Flat mode yields one
+// row per to-do. Grouped mode emits a project header followed by its to-dos,
+// ordered alphabetically by path, with to-dos that have no project last.
+func (m Model) listRows() []listRow {
+	if !m.grouped {
+		rows := make([]listRow, 0, len(m.visible))
+		for i, todo := range m.visible {
+			rows = append(rows, listRow{todo: todo, index: i})
+		}
+		return rows
+	}
+
+	byPath := make(map[string][]int, 8)
+	paths := make([]string, 0, 8)
+	for i, todo := range m.visible {
+		path := todo.ProjectPath()
+		if _, ok := byPath[path]; !ok {
+			paths = append(paths, path)
+		}
+		byPath[path] = append(byPath[path], i)
+	}
+	sort.Slice(paths, func(i, j int) bool {
+		if paths[i] == "" {
+			return false
+		}
+		if paths[j] == "" {
+			return true
+		}
+		return strings.ToLower(paths[i]) < strings.ToLower(paths[j])
+	})
+
+	rows := make([]listRow, 0, len(m.visible)+len(paths))
+	for _, path := range paths {
+		label := path
+		if label == "" {
+			label = "Other"
+		}
+		rows = append(rows, listRow{header: label, count: len(byPath[path]), index: -1})
+		for _, i := range byPath[path] {
+			rows = append(rows, listRow{todo: m.visible[i], index: i})
+		}
+	}
+	return rows
+}
+
+// cursorRowIndex returns the logical row holding the selected to-do.
+func cursorRowIndex(rows []listRow, cursor int) int {
+	for i, row := range rows {
+		if row.header == "" && row.index == cursor {
+			return i
+		}
+	}
+	return 0
+}
+
+// rowIndent is the extra left padding applied to to-do rows below a header.
+func (m Model) rowIndent() int {
+	if m.grouped {
+		return 2
+	}
+	return 0
+}
+
+// toggleGrouping switches between the flat and project-grouped list while
+// keeping the selected to-do selected.
+func (m *Model) toggleGrouping() {
+	var selectedID int64
+	if todo, ok := m.selected(); ok {
+		selectedID = todo.ID
+	}
+
+	m.grouped = !m.grouped
+	m.offset = 0
+	m.cursor = 0
+	if selectedID != 0 {
+		for i, todo := range m.visible {
+			if todo.ID == selectedID {
+				m.cursor = i
+				break
+			}
+		}
+	}
+	m.clampOffset()
+
+	if m.grouped {
+		m.notice = "Grouped by project · p to ungroup"
+	} else {
+		m.notice = "Ungrouped"
 	}
 }
 
@@ -458,10 +610,26 @@ func (m Model) shouldAutoRefresh() bool {
 
 func (m Model) detailVisible() bool { return m.height >= 20 }
 
+// detailTitleLines wraps the selected title for the detail pane, capped at two
+// lines so the pane cannot grow without bound.
+func (m Model) detailTitleLines() []string {
+	t, ok := m.selected()
+	if !ok {
+		return []string{""}
+	}
+	return wrapTitle(t.Title(), max(10, m.width-2), 2)
+}
+
+// detailHeight is the number of lines the detail pane occupies: its wrapped
+// title plus the metadata, URL, description, and id lines.
+func (m Model) detailHeight() int {
+	return len(m.detailTitleLines()) + 4
+}
+
 func (m Model) listHeight() int {
 	h := m.height - 3 // header, rule, status
 	if m.detailVisible() {
-		h -= 6 // rule + five detail lines
+		h -= 1 + m.detailHeight() // rule + detail pane
 	}
 	return max(h, 1)
 }

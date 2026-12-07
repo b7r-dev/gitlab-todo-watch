@@ -80,6 +80,9 @@ func (m Model) headerView() string {
 		}
 	}
 	left += mutedStyle.Render("  ·  ") + textStyle.Render(count)
+	if m.grouped {
+		left += mutedStyle.Render("  ·  grouped")
+	}
 
 	if a := m.client.Action(); a != "" {
 		left += mutedStyle.Render("  ·  action=" + a)
@@ -128,9 +131,16 @@ func (m Model) listView(height int) string {
 		lines = append(lines, " "+mutedStyle.Render(fit("filter: "+m.filter+" · esc clears the filter", max(10, m.width-2))))
 
 	default:
-		end := min(m.offset+height, len(m.visible))
-		for i := m.offset; i < end; i++ {
-			lines = append(lines, m.renderRow(m.visible[i], i == m.cursor))
+		rows := m.listRows()
+		start := min(m.offset, len(rows))
+		for i := start; i < len(rows) && len(lines) < height; i++ {
+			rowLines := m.renderListRow(rows[i])
+			// Scroll whole rows: stop rather than splitting a wrapped row
+			// across the bottom edge of the viewport.
+			if i > start && len(lines)+len(rowLines) > height {
+				break
+			}
+			lines = append(lines, rowLines...)
 		}
 	}
 
@@ -154,23 +164,35 @@ func (m Model) emptyMessage() string {
 	}
 }
 
-func (m Model) rowLayout() (showAction, showType, showRef, showAge bool, titleW int) {
+func (m Model) rowLayout() (showAction, showType, showRef, showAge bool, refW, titleW int) {
 	w := max(m.width, 1)
+	indent := m.rowIndent()
 	showAction = w >= 40
 	showType = w >= 48
 	showAge = w >= 58
-	showRef = w >= 104
+	if m.grouped {
+		// The project path is in the group header, so a short target ref is
+		// enough and fits in much narrower terminals.
+		showRef = w >= 72
+		refW = 6
+	} else {
+		showRef = w >= 104
+		refW = rowRefW
+	}
 
 	for {
-		fixed := rowCursorW
+		fixed := rowCursorW + indent
 		if showAction {
 			fixed += rowGap + rowActionW
+			if !showType {
+				fixed += rowGap
+			}
 		}
 		if showType {
-			fixed += rowGap + rowTypeW
+			fixed += rowGap + rowTypeW + rowGap
 		}
 		if showRef {
-			fixed += rowGap + rowRefW
+			fixed += rowGap + refW
 		}
 		if showAge {
 			fixed += rowGap + rowAgeW
@@ -194,8 +216,66 @@ func (m Model) rowLayout() (showAction, showType, showRef, showAge bool, titleW 
 	}
 }
 
-func (m Model) renderRow(t gitlab.Todo, selected bool) string {
-	showAction, showType, showRef, showAge, titleW := m.rowLayout()
+func (m Model) renderGroupHeader(row listRow) string {
+	count := fmt.Sprintf("%d", row.count)
+	maxLabel := max(m.width-rowCursorW-2-len(count), 4)
+	label := sanitize(row.header)
+	if lipgloss.Width(label) > maxLabel {
+		label = ansi.Truncate(label, maxLabel, "…")
+	}
+	return "  " + boldStyle.Render(label) + "  " + faintStyle.Render(count)
+}
+
+// maxTitleLines caps how many lines a wrapped title may occupy so one very
+// long title cannot swallow the whole viewport.
+const maxTitleLines = 3
+
+// wrapTitle wraps a title to width cells, breaking words only when a single
+// word is too long. It returns at least one line and never more than maxLines;
+// when the title does not fit, the last line ends with an ellipsis.
+func wrapTitle(title string, width, maxLines int) []string {
+	if width <= 0 || maxLines <= 0 {
+		return []string{""}
+	}
+	title = sanitize(strings.TrimSpace(title))
+	if title == "" {
+		return []string{""}
+	}
+	wrapped := ansi.Hardwrap(ansi.Wordwrap(title, width, ""), width, false)
+	lines := strings.Split(wrapped, "\n")
+	for len(lines) > 1 && strings.TrimSpace(lines[len(lines)-1]) == "" {
+		lines = lines[:len(lines)-1]
+	}
+	if len(lines) > maxLines {
+		lines = lines[:maxLines]
+		// Force an ellipsis: the final kept line may already fill the width.
+		last := ansi.Truncate(lines[maxLines-1], max(width-lipgloss.Width("…"), 0), "")
+		lines[maxLines-1] = last + "…"
+	}
+	return lines
+}
+
+// rowHeight is how many terminal lines a list row occupies once titles wrap.
+func (m Model) rowHeight(row listRow) int {
+	if row.header != "" {
+		return 1
+	}
+	_, _, _, _, _, titleW := m.rowLayout()
+	return len(wrapTitle(row.todo.Title(), titleW, maxTitleLines))
+}
+
+func (m Model) renderListRow(row listRow) []string {
+	if row.header != "" {
+		return []string{m.renderGroupHeader(row)}
+	}
+	return m.renderRows(row.todo, row.index == m.cursor)
+}
+
+// renderRows renders a to-do as one or more lines, wrapping the title under
+// the title column while keeping the cursor, action, type, ref, and age
+// columns aligned.
+func (m Model) renderRows(t gitlab.Todo, selected bool) []string {
+	showAction, showType, showRef, showAge, refW, titleW := m.rowLayout()
 
 	var bg lipgloss.TerminalColor
 	fg := lipgloss.TerminalColor(cText)
@@ -221,27 +301,62 @@ func (m Model) renderRow(t gitlab.Todo, selected bool) string {
 		ageFg = cSelFg
 	}
 
-	var b strings.Builder
-	b.WriteString(renderCell(cursor, rowCursorW, fg, bg, selected))
+	var prefix strings.Builder
+	prefix.WriteString(renderCell(cursor, rowCursorW, fg, bg, selected))
+	if indent := m.rowIndent(); indent > 0 {
+		prefix.WriteString(renderCell(strings.Repeat(" ", indent), indent, nil, bg, false))
+	}
 	if showAction {
-		b.WriteString(renderCell(" ", rowGap, nil, bg, false))
-		b.WriteString(renderCell(action, rowActionW, actionFg, bg, selected))
+		prefix.WriteString(renderCell(" ", rowGap, nil, bg, false))
+		prefix.WriteString(renderCell(action, rowActionW, actionFg, bg, selected))
 	}
 	if showType {
-		b.WriteString(renderCell(" ", rowGap, nil, bg, false))
-		b.WriteString(renderCell(typeLabel(t.TargetType), rowTypeW, typeFg, bg, false))
+		prefix.WriteString(renderCell(" ", rowGap, nil, bg, false))
+		prefix.WriteString(renderCell(typeLabel(t.TargetType), rowTypeW, typeFg, bg, false))
+		prefix.WriteString(renderCell(" ", rowGap, nil, bg, false))
 	}
-	b.WriteString(renderCell(t.Title(), titleW, titleFg, bg, selected))
+	if showAction && !showType {
+		prefix.WriteString(renderCell(" ", rowGap, nil, bg, false))
+	}
+
+	var suffix strings.Builder
 	if showRef {
-		b.WriteString(renderCell(" ", rowGap, nil, bg, false))
+		suffix.WriteString(renderCell(" ", rowGap, nil, bg, false))
 		// Keep the "!123"/"#123" suffix visible on long project paths.
-		b.WriteString(renderCell(fitLeft(t.Ref(), rowRefW), rowRefW, refFg, bg, false))
+		ref := t.Ref()
+		if m.grouped {
+			ref = t.ShortRef()
+		}
+		suffix.WriteString(renderCell(fitLeft(ref, refW), refW, refFg, bg, false))
 	}
 	if showAge {
-		b.WriteString(renderCell(" ", rowGap, nil, bg, false))
-		b.WriteString(renderCell(t.Age(m.now), rowAgeW, ageFg, bg, false))
+		suffix.WriteString(renderCell(" ", rowGap, nil, bg, false))
+		suffix.WriteString(renderCell(t.Age(m.now), rowAgeW, ageFg, bg, false))
 	}
-	return b.String()
+
+	titleStart := lipgloss.Width(prefix.String())
+	suffixWidth := max(m.width-titleStart-titleW, 0)
+	prefixRest := renderCell("", titleStart, nil, bg, false)
+	suffixRest := renderCell("", suffixWidth, nil, bg, false)
+
+	titleLines := wrapTitle(t.Title(), titleW, maxTitleLines)
+	lines := make([]string, 0, len(titleLines))
+	for i, text := range titleLines {
+		var line strings.Builder
+		if i == 0 {
+			line.WriteString(prefix.String())
+		} else {
+			line.WriteString(prefixRest)
+		}
+		line.WriteString(renderCell(text, titleW, titleFg, bg, selected))
+		if i == 0 {
+			line.WriteString(suffix.String())
+		} else {
+			line.WriteString(suffixRest)
+		}
+		lines = append(lines, line.String())
+	}
+	return lines
 }
 
 func renderCell(text string, width int, fg, bg lipgloss.TerminalColor, bold bool) string {
@@ -294,13 +409,17 @@ func (m Model) detailView() string {
 	}
 
 	contentWidth := max(10, m.width-2)
-	return strings.Join([]string{
-		" " + boldStyle.Render(fit(t.Title(), contentWidth)),
-		" " + mutedStyle.Render(fit(strings.Join(meta, " · "), contentWidth)),
-		" " + faintStyle.Render(fit(url, contentWidth)),
-		" " + faintStyle.Render(fit("› "+desc, contentWidth)),
-		" " + mutedStyle.Render(fit(idLine, contentWidth)),
-	}, "\n")
+	lines := make([]string, 0, m.detailHeight())
+	for _, titleLine := range m.detailTitleLines() {
+		lines = append(lines, " "+boldStyle.Render(fit(titleLine, contentWidth)))
+	}
+	lines = append(lines,
+		" "+mutedStyle.Render(fit(strings.Join(meta, " · "), contentWidth)),
+		" "+faintStyle.Render(fit(url, contentWidth)),
+		" "+faintStyle.Render(fit("› "+desc, contentWidth)),
+		" "+mutedStyle.Render(fit(idLine, contentWidth)),
+	)
+	return strings.Join(lines, "\n")
 }
 
 func (m Model) statusView() string {
@@ -348,9 +467,9 @@ func (m Model) hints() string {
 	}
 	switch {
 	case m.width >= 100:
-		return "↵ details · o browser · d done · r refresh · / filter · ? help · q quit"
+		return "↵ details · o browser · d done · r refresh · / filter · p group · ? help · q quit"
 	case m.width >= 62:
-		return "↵ details · d done · r refresh · / filter · ? help"
+		return "↵ details · d done · r refresh · p group · / filter · ? help"
 	case m.width >= 38:
 		return "↵ details · d done · r refresh · ? help"
 	default:
@@ -407,6 +526,7 @@ func (m Model) helpView() string {
 		{"enter", "open details modal"},
 		{"o", "open in browser"},
 		{"d", "mark selected as done"},
+		{"p", "group by project"},
 		{"r", "refresh now"},
 		{"/", "filter the list"},
 		{"esc", "close details / clear filter"},

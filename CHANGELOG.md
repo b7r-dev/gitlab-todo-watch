@@ -7,6 +7,24 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-07
+
+### Added
+
+- Toggle grouping the to-do list by project with `p`. Group-level to-dos fall
+  under their group path, and to-dos with no project land in an "Other" group.
+  Group headers show per-project counts; filtering, refresh, and mark-as-done
+  work within the grouped view.
+- Show only the short target reference (`!42` / `#7`) in grouped rows, since
+  the project path is already in the group header.
+
+### Changed
+
+- Long to-do titles now wrap in the list and details pane instead of being cut
+  off. List titles are capped at three lines (two in the details pane), with an
+  ellipsis when longer.
+- Page up/down moves by rendered screen lines, so wrapped rows are not skipped.
+
 ## [0.1.2] - 2026-12-03
 
 ### Fixed
@@ -52,7 +70,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Plain-text output when stdout is not a terminal.
 - Cross-platform release builds for Linux, macOS, and Windows.
 
-[Unreleased]: https://github.com/b7r-dev/gitlab-todo-watch/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/b7r-dev/gitlab-todo-watch/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/b7r-dev/gitlab-todo-watch/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/b7r-dev/gitlab-todo-watch/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/b7r-dev/gitlab-todo-watch/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/b7r-dev/gitlab-todo-watch/releases/tag/v0.1.0

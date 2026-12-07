@@ -107,6 +107,9 @@ func TestListPagination(t *testing.T) {
 	if todos[0].Ref() != "g/p#1" {
 		t.Errorf("Ref() = %q", todos[0].Ref())
 	}
+	if todos[0].ShortRef() != "#1" {
+		t.Errorf("ShortRef() = %q", todos[0].ShortRef())
+	}
 	if todos[0].Age(time.Date(2026, 1, 2, 4, 4, 5, 0, time.UTC)) != "1h" {
 		t.Errorf("Age() = %q", todos[0].Age(time.Date(2026, 1, 2, 4, 4, 5, 0, time.UTC)))
 	}

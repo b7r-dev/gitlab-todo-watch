@@ -105,15 +105,26 @@ func (t Todo) Title() string {
 // Ref returns a compact reference such as "group/project!42".
 func (t Todo) Ref() string {
 	path := t.ProjectPath()
-	if t.Target != nil && t.Target.IID > 0 {
-		switch t.TargetType {
-		case "MergeRequest":
-			return fmt.Sprintf("%s!%d", path, t.Target.IID)
-		case "Issue":
-			return fmt.Sprintf("%s#%d", path, t.Target.IID)
-		}
+	if short := t.ShortRef(); short != "" {
+		return path + short
 	}
 	return path
+}
+
+// ShortRef returns just the target reference, such as "!42" or "#7". It is
+// used when the project path is already visible, for example in a grouped
+// list where the project is the group header.
+func (t Todo) ShortRef() string {
+	if t.Target == nil || t.Target.IID <= 0 {
+		return ""
+	}
+	switch t.TargetType {
+	case "MergeRequest":
+		return fmt.Sprintf("!%d", t.Target.IID)
+	case "Issue":
+		return fmt.Sprintf("#%d", t.Target.IID)
+	}
+	return ""
 }
 
 // Description returns the most useful free-text snippet for the detail pane.

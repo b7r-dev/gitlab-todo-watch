@@ -21,7 +21,7 @@ from glab's config file if one exists; otherwise it asks for a host and token.
  https://gitlab.com/acme/widgets/-/merge_requests/12
  › The widgets are misaligned on narrow screens.
  todo #101 · opened · created 2026-12-01 10:00
- ↵ details · o browser · d done · r refresh · / filter · ? help · q quit        1/3
+ ↵ details · o browser · d done · r refresh · / filter · p group · ? help · q quit  1/3
 ```
 
 ## Requirements
@@ -126,6 +126,7 @@ gitlab-todo-watch --plain
 | `pgup` / `pgdn`, `ctrl+u` / `ctrl+d` | move a page |
 | `enter` | open the details modal |
 | `o` | open the selected item in your browser |
+| `p` | group the list by project (toggle) |
 | `d` | mark the selected item as done (asks first) |
 | `r` | refresh now |
 | `/` | filter the list |
@@ -133,12 +134,23 @@ gitlab-todo-watch --plain
 | `?` | help |
 | `q` / `ctrl+c` | quit |
 
+Grouping is client-side. Pressing `p` buckets the current list by
+`project.path_with_namespace` (GitLab's project, i.e. the repository);
+group-level to-dos appear under their group path, and to-dos with neither a
+project nor a group appear under "Other". The filter applies within the
+grouped view, refresh and mark-done keep the mode, and grouping is not
+persisted across restarts.
+
 ## How it works
 
 - Checks the token with `GET /api/v4/user`.
 - Fetches `GET /api/v4/todos` with `state`, `action`, and `type` filters.
 - Reads `X-Total-Pages` and fetches the remaining pages concurrently.
 - Marks selected items done with `POST /api/v4/todos/:id/mark_as_done`.
+- Groups the list by project on demand, using each to-do's `project` (or
+  `group`) object; no extra API calls.
+- Wraps long titles in the list and details pane instead of truncating them.
+  Wrapped rows scroll as a unit, and page keys move by rendered lines.
 - Opens the selected item in a scrollable Markdown-rendered details modal.
 - Keeps the rendered list and cursor in place while refreshing.
 
