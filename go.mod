@@ -1,6 +1,6 @@
 module github.com/b7r-dev/gitlab-todo-watch
 
-go 1.24.0
+go 1.26.0
 
 require (
 	github.com/charmbracelet/bubbletea v1.3.11
@@ -8,7 +8,7 @@ require (
 	github.com/charmbracelet/lipgloss v1.1.1-0.20250404203927-76690c660834
 	github.com/charmbracelet/x/ansi v0.10.2
 	github.com/mattn/go-runewidth v0.0.17
-	golang.org/x/term v0.36.0
+	golang.org/x/term v0.48.0
 	gopkg.in/yaml.v3 v3.0.1
 )
 
@@ -36,6 +36,6 @@ require (
 	github.com/yuin/goldmark v1.7.13 // indirect
 	github.com/yuin/goldmark-emoji v1.0.6 // indirect
 	golang.org/x/net v0.38.0 // indirect
-	golang.org/x/sys v0.37.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.30.0 // indirect
 )
