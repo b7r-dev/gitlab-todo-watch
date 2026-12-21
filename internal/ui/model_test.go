@@ -398,15 +398,30 @@ func TestGroupedNavigationSkipsHeaders(t *testing.T) {
 		t.Fatalf("selection after grouping = %d, want 2", todo.ID)
 	}
 
-	// j moves to the next to-do, never onto a header.
+	// Grouped display order is group/other(2), group/project(1), group/third(3).
+	// j moves to the next to-do in display order, never onto a header.
+	m = updateModel(t, m, runeKey("j"))
+	if todo, ok := m.selected(); !ok || todo.ID != 1 {
+		t.Errorf("selection after grouped j = %d, want 1", todo.ID)
+	}
 	m = updateModel(t, m, runeKey("j"))
 	if todo, ok := m.selected(); !ok || todo.ID != 3 {
-		t.Errorf("selection after grouped j = %d, want 3", todo.ID)
+		t.Errorf("selection after second grouped j = %d, want 3", todo.ID)
+	}
+	m = updateModel(t, m, runeKey("k"))
+	if todo, ok := m.selected(); !ok || todo.ID != 1 {
+		t.Errorf("selection after grouped k = %d, want 1", todo.ID)
 	}
 
-	// g still jumps to the first to-do and reveals the first group header.
+	// G jumps to the last to-do in grouped display order, g to the first.
 	m = updateModel(t, m, runeKey("G"))
+	if todo, ok := m.selected(); !ok || todo.ID != 3 {
+		t.Errorf("selection after grouped G = %d, want 3", todo.ID)
+	}
 	m = updateModel(t, m, runeKey("g"))
+	if todo, ok := m.selected(); !ok || todo.ID != 2 {
+		t.Errorf("selection after grouped g = %d, want 2", todo.ID)
+	}
 	if m.cursor != 0 {
 		t.Errorf("cursor after g = %d, want 0", m.cursor)
 	}

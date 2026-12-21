@@ -529,29 +529,36 @@ func (m Model) rowIndent() int {
 // toggleGrouping switches between the flat and project-grouped list while
 // keeping the selected to-do selected.
 func (m *Model) toggleGrouping() {
-	var selectedID int64
-	if todo, ok := m.selected(); ok {
-		selectedID = todo.ID
-	}
-
 	m.grouped = !m.grouped
 	m.offset = 0
-	m.cursor = 0
-	if selectedID != 0 {
-		for i, todo := range m.visible {
-			if todo.ID == selectedID {
-				m.cursor = i
-				break
-			}
-		}
-	}
-	m.clampOffset()
+	m.applyFilter(true)
 
 	if m.grouped {
 		m.notice = "Grouped by project · p to ungroup"
 	} else {
 		m.notice = "Ungrouped"
 	}
+}
+
+// sortVisible puts visible to-dos into grouped display order when grouping is
+// enabled, so cursor navigation and position text follow what is on screen.
+// To-dos with no project sort last. Within a project the original order is
+// preserved.
+func (m *Model) sortVisible() {
+	if !m.grouped {
+		return
+	}
+	sort.SliceStable(m.visible, func(i, j int) bool {
+		a := m.visible[i].ProjectPath()
+		b := m.visible[j].ProjectPath()
+		if a == "" {
+			return false
+		}
+		if b == "" {
+			return true
+		}
+		return strings.ToLower(a) < strings.ToLower(b)
+	})
 }
 
 func (m *Model) applyFilter(preserveSelection bool) {
@@ -569,6 +576,7 @@ func (m *Model) applyFilter(preserveSelection bool) {
 			m.visible = append(m.visible, t)
 		}
 	}
+	m.sortVisible()
 
 	m.cursor = 0
 	if selectedID != 0 {
